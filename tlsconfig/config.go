@@ -156,23 +156,6 @@ func adjustMinVersion(options Options, config *tls.Config) error {
 // Also see https://docs.docker.com/go/deprecated/
 var errEncryptedKeyDeprecated = errors.New("private key is encrypted; encrypted private keys are obsolete, and not supported")
 
-// getPrivateKey returns the private key in 'keyBytes', in PEM-encoded format.
-// It returns an error if the file could not be decoded or was protected by
-// a passphrase.
-func getPrivateKey(keyBytes []byte) ([]byte, error) {
-	// this section makes some small changes to code from notary/tuf/utils/x509.go
-	pemBlock, _ := pem.Decode(keyBytes)
-	if pemBlock == nil {
-		return nil, fmt.Errorf("no valid private key found")
-	}
-
-	if x509.IsEncryptedPEMBlock(pemBlock) { //nolint:staticcheck // Ignore SA1019 (IsEncryptedPEMBlock is deprecated)
-		return nil, errEncryptedKeyDeprecated
-	}
-
-	return keyBytes, nil
-}
-
 // getCert returns a certificate from the CertFile and KeyFile in options.
 // If neither is specified, it returns nil.
 func getCert(options Options) ([]tls.Certificate, error) {
@@ -180,23 +163,19 @@ func getCert(options Options) ([]tls.Certificate, error) {
 		return nil, nil
 	}
 
-	cert, err := os.ReadFile(options.CertFile)
+	tlsCert, err := tls.LoadX509KeyPair(options.CertFile, options.KeyFile)
 	if err != nil {
-		return nil, err
-	}
-
-	prKeyBytes, err := os.ReadFile(options.KeyFile)
-	if err != nil {
-		return nil, err
-	}
-
-	prKeyBytes, err = getPrivateKey(prKeyBytes)
-	if err != nil {
-		return nil, err
-	}
-
-	tlsCert, err := tls.X509KeyPair(cert, prKeyBytes)
-	if err != nil {
+		var pathErr *os.PathError
+		if !errors.As(err, &pathErr) {
+			if keyBytes, readErr := os.ReadFile(options.KeyFile); readErr == nil {
+				if pemBlock, _ := pem.Decode(keyBytes); pemBlock != nil {
+					// Legacy PEM encryption (RFC 1423) is indicated by the DEK-Info header.
+					if _, ok := pemBlock.Headers["DEK-Info"]; ok {
+						return nil, errEncryptedKeyDeprecated
+					}
+				}
+			}
+		}
 		return nil, err
 	}
 
