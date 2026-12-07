@@ -113,7 +113,6 @@ func TestConfigServerTLSFailsIfUnableToLoadCerts(t *testing.T) {
 			if tlsConfig != nil {
 				t.Error("Expected nil TLS config")
 			}
-			t.Log(err)
 		})
 	}
 }
