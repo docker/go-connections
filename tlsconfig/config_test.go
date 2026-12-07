@@ -36,34 +36,85 @@ func getCertAndEncryptedKey() (string, string) {
 	return rsaEncryptedPrivateKeyFile, certificateOfEncryptedKeyFile
 }
 
-// If the cert files and directory are provided but are invalid, an error is
-// returned.
+// An error is returned if any of the certificate or key files are invalid.
 func TestConfigServerTLSFailsIfUnableToLoadCerts(t *testing.T) {
 	key, cert := getCertAndKey()
 	ca := getMultiCert()
 
-	tempFile, err := os.CreateTemp("", "cert-test")
-	if err != nil {
-		t.Fatal("Unable to create temporary empty file")
+	tmpDir := t.TempDir()
+	missingFile := filepath.Join(tmpDir, "not-a-file")
+	emptyFile := filepath.Join(tmpDir, "empty.pem")
+	if err := os.WriteFile(emptyFile, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	defer func() { _ = os.RemoveAll(tempFile.Name()) }()
-	_ = tempFile.Close()
 
-	for _, badFile := range []string{"not-a-file", tempFile.Name()} {
-		for i := range 3 {
-			files := []string{cert, key, ca}
-			files[i] = badFile
+	tests := []struct {
+		name     string
+		certFile string
+		keyFile  string
+		caFile   string
+		wantErr  error
+	}{
+		{
+			name:     "missing-cert",
+			certFile: missingFile,
+			keyFile:  key,
+			caFile:   ca,
+			wantErr:  os.ErrNotExist,
+		},
+		{
+			name:     "empty-cert",
+			certFile: emptyFile,
+			keyFile:  key,
+			caFile:   ca,
+		},
+		{
+			name:     "missing-key",
+			certFile: cert,
+			keyFile:  missingFile,
+			caFile:   ca,
+			wantErr:  os.ErrNotExist,
+		},
+		{
+			name:     "empty-key",
+			certFile: cert,
+			keyFile:  emptyFile,
+			caFile:   ca,
+		},
+		{
+			name:     "missing-ca",
+			certFile: cert,
+			keyFile:  key,
+			caFile:   missingFile,
+			wantErr:  os.ErrNotExist,
+		},
+		{
+			name:     "empty-ca",
+			certFile: cert,
+			keyFile:  key,
+			caFile:   emptyFile,
+		},
+	}
 
-			result, err := Server(Options{
-				CertFile:   files[0],
-				KeyFile:    files[1],
-				CAFile:     files[2],
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tlsConfig, err := Server(Options{
+				CertFile:   tc.certFile,
+				KeyFile:    tc.keyFile,
+				CAFile:     tc.caFile,
 				ClientAuth: tls.VerifyClientCertIfGiven,
 			})
-			if err == nil || result != nil {
-				t.Fatal("Expected a non-real file to error and return a nil TLS config")
+			if err == nil {
+				t.Fatal("Expected an error")
 			}
-		}
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Errorf("Expected error %v, got %v", tc.wantErr, err)
+			}
+			if tlsConfig != nil {
+				t.Error("Expected nil TLS config")
+			}
+			t.Log(err)
+		})
 	}
 }
 
@@ -436,24 +487,71 @@ func TestConfigClientTLSNonexistentRootCAFile(t *testing.T) {
 // but invalid or blank.
 func TestConfigClientTLSClientCertOrKeyInvalid(t *testing.T) {
 	key, cert := getCertAndKey()
-
-	tempFile, err := os.CreateTemp("", "cert-test")
-	if err != nil {
-		t.Fatal("Unable to create temporary empty file")
+	tmpDir := t.TempDir()
+	missingFile := filepath.Join(tmpDir, "not-a-file")
+	emptyFile := filepath.Join(tmpDir, "empty.pem")
+	if err := os.WriteFile(emptyFile, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	defer func() { _ = os.Remove(tempFile.Name()) }()
-	_ = tempFile.Close()
 
-	for i := range 2 {
-		for _, invalid := range []string{"not-a-file", "", tempFile.Name()} {
-			files := []string{cert, key}
-			files[i] = invalid
+	tests := []struct {
+		name     string
+		certFile string
+		keyFile  string
+		wantErr  error
+	}{
+		{
+			name:     "missing-cert",
+			certFile: missingFile,
+			keyFile:  key,
+			wantErr:  os.ErrNotExist,
+		},
+		{
+			name:     "unset-cert",
+			certFile: "",
+			keyFile:  key,
+			wantErr:  os.ErrNotExist,
+		},
+		{
+			name:     "empty-cert",
+			certFile: emptyFile,
+			keyFile:  key,
+		},
+		{
+			name:     "missing-key",
+			certFile: cert,
+			keyFile:  missingFile,
+			wantErr:  os.ErrNotExist,
+		},
+		{
+			name:     "unset-key",
+			certFile: cert,
+			keyFile:  "",
+			wantErr:  os.ErrNotExist,
+		},
+		{
+			name:     "empty-key",
+			certFile: cert,
+			keyFile:  emptyFile,
+		},
+	}
 
-			tlsConfig, err := Client(Options{CertFile: files[0], KeyFile: files[1]})
-			if err == nil || tlsConfig != nil {
-				t.Fatal("Should not have been able to configure client TLS", err)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tlsConfig, err := Client(Options{
+				CertFile: tc.certFile,
+				KeyFile:  tc.keyFile,
+			})
+			if err == nil {
+				t.Fatal("Expected an error")
 			}
-		}
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Errorf("Expected error %v, got %v", tc.wantErr, err)
+			}
+			if tlsConfig != nil {
+				t.Error("Expected nil TLS config")
+			}
+		})
 	}
 }
 
