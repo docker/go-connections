@@ -173,9 +173,8 @@ func getPrivateKey(keyBytes []byte) ([]byte, error) {
 	return keyBytes, nil
 }
 
-// getCert returns a Certificate from the CertFile and KeyFile in 'options',
-// if the key is encrypted, the Passphrase in 'options' will be used to
-// decrypt it.
+// getCert returns a certificate from the CertFile and KeyFile in options.
+// If neither is specified, it returns nil.
 func getCert(options Options) ([]tls.Certificate, error) {
 	if options.CertFile == "" && options.KeyFile == "" {
 		return nil, nil
